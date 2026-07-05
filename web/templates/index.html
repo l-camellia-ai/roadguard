@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RoadGuard - 智能路面检测系统</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
+            color: #e2e8f0;
+            min-height: 100vh;
+        }
+
+        .container { max-width: 960px; margin: 0 auto; padding: 2rem; }
+
+        /* 顶部标题 */
+        .header {
+            text-align: center;
+            padding: 2rem 0 3rem;
+        }
+        .header h1 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, #38bdf8, #818cf8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+        }
+        .header p {
+            color: #94a3b8;
+            font-size: 1.1rem;
+        }
+
+        /* 上传区域 */
+        .upload-area {
+            border: 3px dashed #334155;
+            border-radius: 16px;
+            padding: 3rem 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: rgba(30, 41, 59, 0.5);
+            margin-bottom: 2rem;
+        }
+        .upload-area:hover, .upload-area.dragover {
+            border-color: #38bdf8;
+            background: rgba(56, 189, 248, 0.05);
+        }
+        .upload-area .icon {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+        }
+        .upload-area p { color: #94a3b8; margin-top: 0.5rem; }
+        .upload-area .hint { font-size: 0.85rem; color: #64748b; }
+
+        /* 预览图片 */
+        .preview-container {
+            display: none;
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+        .preview-container img {
+            max-width: 100%;
+            max-height: 400px;
+            border-radius: 12px;
+            border: 2px solid #334155;
+        }
+
+        /* 按钮 */
+        .btn {
+            display: inline-block;
+            padding: 0.8rem 2rem;
+            border: none;
+            border-radius: 10px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #38bdf8, #818cf8);
+            color: white;
+        }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 4px 20px rgba(56, 189, 248, 0.3); }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+        /* 结果卡片 */
+        .result-container { display: none; }
+        .result-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+            margin-bottom: 1.5rem;
+        }
+        @media (max-width: 640px) { .result-grid { grid-template-columns: 1fr; } }
+
+        .card {
+            background: rgba(30, 41, 59, 0.8);
+            border: 1px solid #334155;
+            border-radius: 14px;
+            padding: 1.5rem;
+        }
+        .card h3 {
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: #94a3b8;
+            margin-bottom: 1rem;
+        }
+        .card .value {
+            font-size: 1.8rem;
+            font-weight: 700;
+            margin-bottom: 0.3rem;
+        }
+        .card .confidence {
+            font-size: 0.9rem;
+            color: #64748b;
+            margin-bottom: 1rem;
+        }
+
+        /* 概率条 */
+        .prob-bar {
+            display: flex;
+            align-items: center;
+            margin: 0.4rem 0;
+            font-size: 0.85rem;
+        }
+        .prob-label {
+            width: 50px;
+            color: #94a3b8;
+            flex-shrink: 0;
+        }
+        .prob-track {
+            flex: 1;
+            height: 8px;
+            background: #1e293b;
+            border-radius: 4px;
+            margin: 0 8px;
+            overflow: hidden;
+        }
+        .prob-fill {
+            height: 100%;
+            border-radius: 4px;
+            transition: width 0.8s ease;
+        }
+        .prob-value {
+            width: 45px;
+            text-align: right;
+            color: #cbd5e1;
+        }
+
+        /* 安全等级横幅 */
+        .safety-banner {
+            text-align: center;
+            padding: 1.2rem;
+            border-radius: 14px;
+            font-size: 1.3rem;
+            font-weight: 700;
+            margin-bottom: 1.5rem;
+        }
+
+        /* Loading */
+        .loading {
+            display: none;
+            text-align: center;
+            padding: 2rem;
+        }
+        .spinner {
+            width: 40px; height: 40px;
+            border: 4px solid #334155;
+            border-top: 4px solid #38bdf8;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin: 0 auto 1rem;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .footer {
+            text-align: center;
+            padding: 2rem 0;
+            color: #475569;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- 标题 -->
+        <div class="header">
+            <h1>🛣️ RoadGuard</h1>
+            <p>智能路面检测系统 · 上传路面照片，AI自动识别路面状况</p>
+        </div>
+
+        <!-- 上传区域 -->
+        <div class="upload-area" id="uploadArea" onclick="document.getElementById('fileInput').click()">
+            <div class="icon">📷</div>
+            <p><strong>点击上传</strong> 或拖拽图片到此处</p>
+            <p class="hint">支持 JPG / PNG / BMP，最大 16MB</p>
+        </div>
+        <input type="file" id="fileInput" accept="image/*" style="display:none">
+
+        <!-- 图片预览 -->
+        <div class="preview-container" id="previewContainer">
+            <img id="previewImage" alt="预览">
+            <br><br>
+            <button class="btn btn-primary" id="predictBtn" onclick="doPredict()">
+                🔍 开始检测
+            </button>
+        </div>
+
+        <!-- Loading -->
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p>正在分析路面状况...</p>
+        </div>
+
+        <!-- 结果 -->
+        <div class="result-container" id="resultContainer">
+            <!-- 安全等级 -->
+            <div class="safety-banner" id="safetyBanner"></div>
+            
+            <div class="result-grid">
+                <!-- 摩擦等级 -->
+                <div class="card" id="frictionCard">
+                    <h3>🌡️ 摩擦等级</h3>
+                    <div class="value" id="frictionValue"></div>
+                    <div class="confidence" id="frictionConf"></div>
+                    <div id="frictionBars"></div>
+                </div>
+                
+                <!-- 路面材质 -->
+                <div class="card" id="materialCard">
+                    <h3>🧱 路面材质</h3>
+                    <div class="value" id="materialValue"></div>
+                    <div class="confidence" id="materialConf"></div>
+                    <div id="materialBars"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            RoadGuard v1.0 · 基于 ResNet 深度学习模型 · 清华大学 RSCD 数据集
+        </div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const uploadArea = document.getElementById('uploadArea');
+        const previewContainer = document.getElementById('previewContainer');
+        const previewImage = document.getElementById('previewImage');
+        const loading = document.getElementById('loading');
+        const resultContainer = document.getElementById('resultContainer');
+        let selectedFile = null;
+
+        // 拖拽支持
+        uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('dragover'); });
+        uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+        uploadArea.addEventListener('drop', e => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+
+        // 文件选择
+        fileInput.addEventListener('change', e => {
+            if (e.target.files.length) handleFile(e.target.files[0]);
+        });
+
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) { alert('请上传图片文件'); return; }
+            selectedFile = file;
+            const reader = new FileReader();
+            reader.onload = e => {
+                previewImage.src = e.target.result;
+                previewContainer.style.display = 'block';
+                resultContainer.style.display = 'none';
+                uploadArea.style.display = 'none';
+            };
+            reader.readAsDataURL(file);
+        }
+
+        async function doPredict() {
+            if (!selectedFile) return;
+            
+            previewContainer.style.display = 'none';
+            loading.style.display = 'block';
+            resultContainer.style.display = 'none';
+            document.getElementById('predictBtn').disabled = true;
+
+            const formData = new FormData();
+            formData.append('image', selectedFile);
+
+            try {
+                const resp = await fetch('/predict', { method: 'POST', body: formData });
+                const data = await resp.json();
+                loading.style.display = 'none';
+
+                if (data.error) {
+                    alert(data.error);
+                    previewContainer.style.display = 'block';
+                    return;
+                }
+
+                showResult(data);
+            } catch (err) {
+                loading.style.display = 'none';
+                alert('请求失败: ' + err.message);
+                previewContainer.style.display = 'block';
+            }
+            document.getElementById('predictBtn').disabled = false;
+        }
+
+        function showResult(data) {
+            const r = data.result;
+
+            // 安全等级
+            const banner = document.getElementById('safetyBanner');
+            banner.textContent = '安全等级: ' + r.safety.level;
+            banner.style.background = r.safety.color + '22';
+            banner.style.color = r.safety.color;
+            banner.style.border = '2px solid ' + r.safety.color;
+
+            // 摩擦等级
+            document.getElementById('frictionValue').textContent = r.friction.name_cn;
+            document.getElementById('frictionValue').style.color = r.safety.color;
+            document.getElementById('frictionConf').textContent = '置信度 ' + r.friction.confidence + '%';
+            renderBars('frictionBars', r.friction.all_probs, r.friction.name);
+
+            // 材质
+            document.getElementById('materialValue').textContent = r.material.name_cn;
+            document.getElementById('materialValue').style.color = '#38bdf8';
+            document.getElementById('materialConf').textContent = '置信度 ' + r.material.confidence + '%';
+            renderBars('materialBars', r.material.all_probs, r.material.name);
+
+            resultContainer.style.display = 'block';
+        }
+
+        function renderBars(containerId, probs, highlight) {
+            const container = document.getElementById(containerId);
+            const cnMap = {
+                dry:'干燥', wet:'湿润', water:'积水', fresh_snow:'新雪', melted_snow:'融雪', ice:'结冰',
+                asphalt:'沥青', concrete:'混凝土', mud:'泥地', gravel:'碎石'
+            };
+            
+            const sorted = Object.entries(probs).sort((a,b) => b[1] - a[1]);
+            let html = '';
+            for (const [name, prob] of sorted) {
+                const isHighlight = name === highlight;
+                const color = isHighlight ? '#38bdf8' : '#475569';
+                html += `
+                    <div class="prob-bar">
+                        <span class="prob-label">${cnMap[name] || name}</span>
+                        <div class="prob-track">
+                            <div class="prob-fill" style="width:${prob}%; background:${color}"></div>
+                        </div>
+                        <span class="prob-value">${prob.toFixed(1)}%</span>
+                    </div>`;
+            }
+            container.innerHTML = html;
+        }
+    </script>
+</body>
+</html>

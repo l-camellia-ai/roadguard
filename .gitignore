@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+venv/
+.env
+
+# Data (large files)
+data/
+*.zip
+
+# Model checkpoints
+checkpoints/
+
+# Uploads
+web/static/uploads/
+!web/static/uploads/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+*.swp
