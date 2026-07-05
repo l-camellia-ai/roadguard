@@ -1,9 +1,16 @@
 """
 RoadGuard 数据集加载与预处理
-支持从原始天池数据集目录自动解析摩擦等级和材质标签
+支持三种目录结构：
+  1. 按类别子目录: data/train/dry-asphalt-smooth/img.jpg
+  2. 子目录嵌套: data/val/vali_20k/xxx-dry-asphalt-smooth.jpg (扁平)
+  3. 直接扁平: data/val/xxx-dry-asphalt-smooth.jpg
 """
 import os
-import random
+import sys
+
+# 确保项目根目录在 sys.path 中
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from PIL import Image
 from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
 from torchvision import transforms
@@ -14,70 +21,107 @@ from config import (
 )
 
 
+def extract_class_from_filename(filename):
+    """从文件名解析类别: '20220125-dry-asphalt-smooth.jpg' → 'dry-asphalt-smooth'"""
+    name = os.path.splitext(filename)[0]
+    parts = name.split("-")
+    class_parts = [p for p in parts if not p.isdigit()]
+    return "-".join(class_parts) if class_parts else None
+
+
+def scan_images(root_dir):
+    """
+    扫描目录，返回 [(image_path, class_name), ...]
+    自动处理各种目录结构
+    """
+    results = []
+
+    for dir_name in sorted(os.listdir(root_dir)):
+        dir_path = os.path.join(root_dir, dir_name)
+        if not os.path.isdir(dir_path):
+            continue
+
+        # 检查目录里直接有没有图片
+        img_files = [f for f in os.listdir(dir_path)
+                     if f.lower().endswith(('.jpg', '.jpeg', '.png', '.bmp'))]
+
+        if len(img_files) > 0:
+            # 先尝试从目录名解析类别
+            friction, material = parse_class_name(dir_name)
+            if friction is not None or material is not None:
+                # 结构1: 目录名就是类别
+                for fname in img_files:
+                    results.append((os.path.join(dir_path, fname), dir_name))
+            else:
+                # 结构2/3: 目录名不是类别，从文件名解析
+                for fname in img_files:
+                    cls = extract_class_from_filename(fname)
+                    if cls:
+                        results.append((os.path.join(dir_path, fname), cls))
+        else:
+            # 目录里没有直接的图片，检查子目录
+            for sub_name in sorted(os.listdir(dir_path)):
+                sub_path = os.path.join(dir_path, sub_name)
+                if not os.path.isdir(sub_path):
+                    continue
+                sub_imgs = [f for f in os.listdir(sub_path)
+                            if f.lower().endswith(('.jpg', '.jpeg', '.png', '.bmp'))]
+                if len(sub_imgs) == 0:
+                    continue
+
+                # 先尝试从子目录名解析
+                friction, material = parse_class_name(sub_name)
+                if friction is not None or material is not None:
+                    for fname in sub_imgs:
+                        results.append((os.path.join(sub_path, fname), sub_name))
+                else:
+                    # 从文件名解析
+                    for fname in sub_imgs:
+                        cls = extract_class_from_filename(fname)
+                        if cls:
+                            results.append((os.path.join(sub_path, fname), cls))
+
+    return results
+
+
 class RoadSurfaceDataset(Dataset):
-    """路面图像数据集 - 支持多标签(摩擦等级 + 材质)"""
+    """路面图像数据集"""
 
     def __init__(self, root_dir, task="friction", transform=None):
-        """
-        Args:
-            root_dir: 数据集根目录 (如 data/train/)
-            task: "friction" 或 "material"
-            transform: 图像变换
-        """
         self.task = task
         self.transform = transform
-        self.samples = []  # [(image_path, label), ...]
+        self.samples = []  # [(image_path, label_idx), ...]
         self.class_counts = Counter()
 
-        # label2idx 映射
         if task == "friction":
             self.label2idx = FRICTION_LABEL2IDX
-        elif task == "material":
-            self.label2idx = MATERIAL_LABEL2IDX
         else:
-            raise ValueError(f"Unknown task: {task}")
+            self.label2idx = MATERIAL_LABEL2IDX
 
-        self._load_data(root_dir)
+        self._load(root_dir)
 
-    def _load_data(self, root_dir):
-        """扫描目录，解析每个子目录的类别"""
+    def _load(self, root_dir):
         if not os.path.exists(root_dir):
             print(f"[WARNING] 目录不存在: {root_dir}")
             return
 
-        for dir_name in sorted(os.listdir(root_dir)):
-            dir_path = os.path.join(root_dir, dir_name)
-            if not os.path.isdir(dir_path):
-                continue
+        raw = scan_images(root_dir)
+        skipped = 0
 
-            # 从目录名解析标签
-            friction, material = parse_class_name(dir_name)
+        for img_path, class_name in raw:
+            friction, material = parse_class_name(class_name)
+            label_name = friction if self.task == "friction" else material
 
-            # 根据任务选择标签
-            if self.task == "friction":
-                label_name = friction
-            else:  # material
-                label_name = material
-
-            # 跳过没有对应标签的目录
-            if label_name is None:
-                print(f"[SKIP] {dir_name}: 无 {self.task} 标签")
-                continue
-            if label_name not in self.label2idx:
-                print(f"[SKIP] {dir_name}: 未知类别 {label_name}")
+            if label_name is None or label_name not in self.label2idx:
+                skipped += 1
                 continue
 
             label_idx = self.label2idx[label_name]
+            self.samples.append((img_path, label_idx))
+            self.class_counts[label_name] += 1
 
-            # 收集图片
-            img_count = 0
-            for fname in os.listdir(dir_path):
-                if fname.lower().endswith(('.jpg', '.jpeg', '.png', '.bmp')):
-                    img_path = os.path.join(dir_path, fname)
-                    self.samples.append((img_path, label_idx))
-                    img_count += 1
-
-            self.class_counts[label_name] += img_count
+        if skipped > 0:
+            print(f"[{self.task}] 跳过 {skipped} 张无标签图片")
 
         print(f"[{self.task}] 加载 {len(self.samples)} 张图片, "
               f"{len(self.class_counts)} 个类别")
@@ -96,7 +140,6 @@ class RoadSurfaceDataset(Dataset):
 
 
 def get_transforms(phase="train"):
-    """数据增强和预处理"""
     if phase == "train":
         return transforms.Compose([
             transforms.Resize((IMG_SIZE + 32, IMG_SIZE + 32)),
@@ -118,7 +161,6 @@ def get_transforms(phase="train"):
 
 
 def get_weighted_sampler(dataset):
-    """加权采样器 - 处理类别不平衡"""
     labels = [s[1] for s in dataset.samples]
     class_counts = Counter(labels)
     total = len(labels)
@@ -127,12 +169,10 @@ def get_weighted_sampler(dataset):
 
 
 def create_dataloaders(task="friction", use_sampler=True):
-    """创建训练/验证/测试 DataLoader"""
     train_ds = RoadSurfaceDataset(TRAIN_DIR, task=task, transform=get_transforms("train"))
     val_ds = RoadSurfaceDataset(VAL_DIR, task=task, transform=get_transforms("val"))
     test_ds = RoadSurfaceDataset(TEST_DIR, task=task, transform=get_transforms("test"))
 
-    # 训练集使用加权采样处理不平衡
     train_sampler = get_weighted_sampler(train_ds) if use_sampler and len(train_ds) > 0 else None
 
     train_loader = DataLoader(
@@ -152,7 +192,6 @@ def create_dataloaders(task="friction", use_sampler=True):
 
 
 if __name__ == "__main__":
-    # 测试数据加载
     for task in ["friction", "material"]:
         print(f"\n{'='*50}")
         print(f"测试 {task} 任务数据加载")
